@@ -19,3 +19,9 @@ frontend/.vite/
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+
+node_modules/
+dist/
+.env
+.env.local
