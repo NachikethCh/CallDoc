@@ -18,6 +18,13 @@ import { api } from "../services/api";
 function AssistantMessage({ message }) {
   const [showSources, setShowSources] = useState(false);
 
+  const memoryItems = Array.isArray(message.memory_used)
+    ? message.memory_used
+    : message.memory_used
+    ? [String(message.memory_used)]
+    : [];
+  const hasMemory = memoryItems.length > 0;
+
   return (
     <div className="bg-white border border-slate-200 rounded-2xl p-4 mr-6 space-y-2.5 shadow-sm">
       <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
@@ -27,13 +34,15 @@ function AssistantMessage({ message }) {
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <span
           className={`text-xs font-semibold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 ${
-            message.memory_used
+            hasMemory
               ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
               : "bg-slate-100 text-slate-600"
           }`}
         >
           <Brain className="w-3.5 h-3.5" />
-          {message.memory_used ? "Hindsight Memory Used" : "No Hindsight Memory Returned"}
+          {hasMemory
+            ? `Hindsight Memory Used (${memoryItems.length})`
+            : "No Hindsight Memory Returned"}
         </span>
 
         {message.sources?.length > 0 && (
@@ -42,7 +51,11 @@ function AssistantMessage({ message }) {
             onClick={() => setShowSources(!showSources)}
             className="text-xs font-medium text-blue-600 hover:bg-blue-50 px-2.5 py-1 rounded-full inline-flex items-center gap-1 transition"
           >
-            {showSources ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {showSources ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
             Recalled Sources ({message.sources.length})
           </button>
         )}
@@ -50,19 +63,25 @@ function AssistantMessage({ message }) {
 
       {showSources && message.sources?.length > 0 && (
         <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-1.5">
-          {message.sources.map((s) => (
-            <div
-              key={s.document_id}
-              className="flex items-center justify-between text-xs text-slate-600"
-            >
-              <span className="capitalize font-medium text-slate-800">
-                {(s.record_type || "record").replace("_", " ")}
-              </span>
-              <span className="font-mono text-slate-500">
-                {s.date} • {s.document_id}
-              </span>
-            </div>
-          ))}
+          {message.sources.map((s, idx) =>
+            typeof s === "string" ? (
+              <div key={idx} className="text-xs text-slate-600 font-mono">
+                {s}
+              </div>
+            ) : (
+              <div
+                key={s.document_id || idx}
+                className="flex items-center justify-between text-xs text-slate-600"
+              >
+                <span className="capitalize font-medium text-slate-800">
+                  {(s.record_type || "record").replace("_", " ")}
+                </span>
+                <span className="font-mono text-slate-500">
+                  {s.date} • {s.document_id}
+                </span>
+              </div>
+            )
+          )}
         </div>
       )}
     </div>
@@ -110,15 +129,22 @@ export default function DoctorDashboard() {
     setMessages([]);
     setErrorMsg("");
     Promise.all([
-      api.getPatientTimeline(selectedPatient.id),
+      api.getPatientTimeline(selectedPatient.id, user.id),
       api.getPatientOpinions(selectedPatient.id),
     ])
       .then(([tl, ops]) => {
         setTimeline(tl || []);
         setOpinions(ops || []);
       })
-      .catch((err) => setErrorMsg(err.message));
-  }, [selectedPatient]);
+      .catch((err) => {
+        setErrorMsg(
+          err.status === 403
+            ? "Access revoked or unauthorized (403): This patient has not granted you active access."
+            : err.message
+        );
+        setTimeline([]);
+      });
+  }, [selectedPatient, user.id]);
 
   const handleAsk = async (e) => {
     e.preventDefault();
@@ -141,11 +167,15 @@ export default function DoctorDashboard() {
           role: "assistant",
           content: res.answer,
           sources: res.sources || [],
-          memory_used: Boolean(res.memory_used),
+          memory_used: res.memory_used || [],
         },
       ]);
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorMsg(
+        err.status === 403
+          ? "Access revoked (403): AI queries are blocked for this patient."
+          : err.message
+      );
     } finally {
       setAsking(false);
     }
@@ -157,9 +187,15 @@ export default function DoctorDashboard() {
     setSubmittingOpinion(true);
     setErrorMsg("");
     try {
-      const snapshot = timeline
-        .map((r) => `${r.consultation_date} [${r.record_type}]: ${r.summary}`)
-        .join("\n");
+      const snapshot = {
+        verified_record_count: timeline.length,
+        records: timeline.map((r) => ({
+          id: r.id || r.document_id,
+          date: r.consultation_date,
+          record_type: r.record_type,
+          summary: r.summary,
+        })),
+      };
       await api.requestOpinion({
         patient_id: selectedPatient.id,
         requesting_doctor_id: user.id,
@@ -303,7 +339,7 @@ export default function DoctorDashboard() {
                 ) : (
                   timeline.map((item) => (
                     <div
-                      key={item.document_id}
+                      key={item.id || item.document_id}
                       className="p-4 border border-slate-200/80 rounded-2xl space-y-1.5"
                     >
                       <div className="flex items-center justify-between text-xs">

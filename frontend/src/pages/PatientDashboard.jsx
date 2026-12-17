@@ -80,12 +80,13 @@ export default function PatientDashboard() {
     setExtracting(true);
     try {
       const res = await api.extractRecord({
-        file,
-        raw_text: rawText.trim() || undefined,
-        record_type: recordType,
-        doctor_id: taggedDoctorId || undefined,
-        patient_id: user.id,
-      });
+  file,
+  raw_text: rawText.trim() || undefined,
+  record_type: recordType,
+  doctor_id: taggedDoctorId || undefined,
+  patient_id: user.id,
+  uploaded_by: user.id,
+});
       setPendingRecord({
         ...res,
         record_type: recordType,
@@ -113,13 +114,13 @@ export default function PatientDashboard() {
     setConfirming(true);
     setErrorMsg("");
     try {
-      await api.confirmRecord({
-        document_id: pendingRecord.document_id,
-        patient_id: user.id,
-        consultation_date: pendingRecord.consultation_date,
-        extracted_fields: pendingRecord.extracted_fields,
-        summary: pendingRecord.summary,
-      });
+     await api.confirmRecord({
+  document_id: pendingRecord.document_id,
+  patient_id: user.id,
+  consultation_date: pendingRecord.consultation_date,
+  extracted_json: pendingRecord.extracted_fields,
+  summary: pendingRecord.summary,
+});
       setPendingRecord(null);
       setRawText("");
       setFile(null);
