@@ -24,6 +24,41 @@ const RECORD_TYPES = [
   { value: "text_note", label: "Text Note" },
 ];
 
+function formatEntry(item) {
+  if (typeof item === "string") return item.trim();
+  if (!item || typeof item !== "object") return "";
+  return [
+    item.name || item.medicine || item.test || item.label || item.metric,
+    item.dosage || item.dose || item.value,
+    item.unit,
+    item.frequency || item.schedule,
+    item.duration,
+    item.notes || item.instructions,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function formatListField(val, separator = " | ") {
+  if (!val) return "";
+  const items = Array.isArray(val) ? val : [val];
+  return items
+    .map((item) => formatEntry(item))
+    .filter(Boolean)
+    .join(separator);
+}
+
+function normalizeDateInput(rawDate) {
+  if (!rawDate) return "";
+  const str = String(rawDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toISOString().slice(0, 10);
+}
+
+
 function RecordIcon({ type }) {
   if (type === "lab_report") return <FlaskConical className="w-4 h-4 text-indigo-600" />;
   if (type === "prescription") return <Pill className="w-4 h-4 text-blue-600" />;
@@ -87,21 +122,42 @@ export default function PatientDashboard() {
   patient_id: user.id,
   uploaded_by: user.id,
 });
+            const ef = res.extracted_fields || res || {};
+      const formattedMedicines = formatListField(ef.medicines, " | ");
+      const formattedObservations = formatListField(ef.observations, ", ");
+      const formattedLabs = formatListField(ef.lab_results, ", ");
+      const normalizedDate =
+        normalizeDateInput(ef.consultation_date || res.consultation_date) || "";
+      const doctorOrHospital =
+        typeof ef.doctor_or_hospital === "string"
+          ? ef.doctor_or_hospital.trim()
+          : formatEntry(ef.doctor_or_hospital);
+      const fallbackSummary = [
+        normalizedDate || doctorOrHospital
+          ? `${normalizedDate || ""} ${doctorOrHospital ? `at ${doctorOrHospital}` : ""}`.trim()
+          : "",
+        formattedObservations ? `Observations: ${formattedObservations}.` : "",
+        formattedLabs ? `Labs: ${formattedLabs}.` : "",
+        formattedMedicines ? `Rx: ${formattedMedicines}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
       setPendingRecord({
         ...res,
         record_type: recordType,
         file_name: file?.name || null,
         is_image: file?.type?.startsWith("image/") || false,
-        consultation_date:
-          res.extracted_fields?.consultation_date || new Date().toISOString().slice(0, 10),
+        consultation_date: normalizedDate,
         extracted_fields: {
-          doctor_or_hospital: res.extracted_fields?.doctor_or_hospital || "",
-          medicines: res.extracted_fields?.medicines || "",
-          observations: res.extracted_fields?.observations || "",
-          lab_results: res.extracted_fields?.lab_results || "",
+          doctor_or_hospital: doctorOrHospital,
+          medicines: formattedMedicines,
+          observations: formattedObservations,
+          lab_results: formattedLabs,
         },
-        summary: res.summary || "",
+        summary: (res.summary || ef.summary || fallbackSummary).trim(),
       });
+
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
