@@ -73,6 +73,72 @@ export const api = {
     return request("/records/extract", { method: "POST", body: formData });
   },
 
+  async extractConsultationPreview({
+    labFiles = [],
+    prescriptionFiles = [],
+    patient_reported_notes = "",
+    patient_id,
+    uploaded_by,
+  }) {
+    const formData = new FormData();
+
+    formData.append("patient_id", patient_id);
+    formData.append("uploaded_by", uploaded_by || patient_id);
+
+    labFiles.forEach((file) => {
+      formData.append("lab_files", file);
+    });
+
+    prescriptionFiles.forEach((file) => {
+      formData.append("prescription_files", file);
+    });
+
+    if (patient_reported_notes.trim()) {
+      formData.append("patient_reported_notes", patient_reported_notes.trim());
+    }
+
+    return request("/consultations/extract-preview", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  async confirmConsultation({
+    consultation_id,
+    patient_id,
+    consultation_date,
+    labFiles = [],
+    prescriptionFiles = [],
+    attachments = [],
+    extracted_fields,
+    summary,
+  }) {
+    const formData = new FormData();
+
+    formData.append("consultation_id", consultation_id);
+    formData.append("patient_id", patient_id);
+    formData.append("attachments", JSON.stringify(attachments));
+
+    if (consultation_date) {
+      formData.append("consultation_date", consultation_date);
+    }
+
+    formData.append("extracted_fields", JSON.stringify(extracted_fields));
+    formData.append("summary", summary || "");
+
+    labFiles.forEach((file) => {
+      formData.append("lab_files", file);
+    });
+
+    prescriptionFiles.forEach((file) => {
+      formData.append("prescription_files", file);
+    });
+
+    return request("/consultations/confirm", {
+      method: "POST",
+      body: formData,
+    });
+  },
   async confirmRecord({ document_id, patient_id, consultation_date, extracted_json, summary }) {
     const data = await request("/records/confirm", {
       method: "POST",

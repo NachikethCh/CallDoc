@@ -73,11 +73,10 @@ export default function PatientDashboard() {
   const [authorizedDoctors, setAuthorizedDoctors] = useState([]);
   const [selectedDoctorToGrant, setSelectedDoctorToGrant] = useState("");
 
-  const [recordType, setRecordType] = useState("prescription");
-  const [rawText, setRawText] = useState("");
-  const [file, setFile] = useState(null);
-  const [taggedDoctorId, setTaggedDoctorId] = useState("");
-  const [extracting, setExtracting] = useState(false);
+const [labFiles, setLabFiles] = useState([]);
+const [prescriptionFiles, setPrescriptionFiles] = useState([]);
+const [patientNotes, setPatientNotes] = useState("");
+const [extracting, setExtracting] = useState(false);
 
   const [pendingRecord, setPendingRecord] = useState(null);
   const [confirming, setConfirming] = useState(false);
@@ -104,91 +103,112 @@ export default function PatientDashboard() {
     loadData();
   }, [user.id]);
 
-  const handleExtract = async (e) => {
-    e.preventDefault();
-    if (!file && !rawText.trim()) {
-      setErrorMsg("Please attach a document or enter medical text.");
-      return;
-    }
-    setErrorMsg("");
-    setStatusMsg("");
-    setExtracting(true);
-    try {
-      const res = await api.extractRecord({
-        file,
-        raw_text: rawText.trim() || undefined,
-        record_type: recordType,
-        doctor_id: taggedDoctorId || undefined,
-        patient_id: user.id,
-        uploaded_by: user.id,
-      });
+  
+const handleExtract = async (e) => {
+  e.preventDefault();
 
-      const ef = res.extracted_fields || res || {};
-      const formattedMedicines = formatListField(ef.medicines, " | ");
-      const formattedObservations = formatListField(ef.observations, ", ");
-      const formattedLabs = formatListField(ef.lab_results, ", ");
-      const normalizedDate =
-        normalizeDateInput(ef.consultation_date || res.consultation_date) || "";
-      const doctorOrHospital =
-        typeof ef.doctor_or_hospital === "string"
-          ? ef.doctor_or_hospital.trim()
-          : formatEntry(ef.doctor_or_hospital);
-      const fallbackSummary = [
-        normalizedDate || doctorOrHospital
-          ? `${normalizedDate || ""} ${doctorOrHospital ? `at ${doctorOrHospital}` : ""}`.trim()
-          : "",
-        formattedObservations ? `Observations: ${formattedObservations}.` : "",
-        formattedLabs ? `Labs: ${formattedLabs}.` : "",
-        formattedMedicines ? `Rx: ${formattedMedicines}.` : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
+  if (
+    labFiles.length === 0 &&
+    prescriptionFiles.length === 0 &&
+    !patientNotes.trim()
+  ) {
+    setErrorMsg("Please attach at least one document or enter consultation notes.");
+    return;
+  }
 
-      setPendingRecord({
-        ...res,
-        record_type: recordType,
-        file_name: file?.name || null,
-        is_image: file?.type?.startsWith("image/") || false,
-        consultation_date: normalizedDate,
-        extracted_fields: {
-          doctor_or_hospital: doctorOrHospital,
-          medicines: formattedMedicines,
-          observations: formattedObservations,
-          lab_results: formattedLabs,
-        },
-        summary: (res.summary || ef.summary || fallbackSummary).trim(),
-      });
-    } catch (err) {
-      setErrorMsg(err.message);
-    } finally {
-      setExtracting(false);
-    }
-  };
+  setErrorMsg("");
+  setStatusMsg("");
+  setExtracting(true);
+
+  try {
+    const res = await api.extractConsultationPreview({
+      labFiles,
+      prescriptionFiles,
+      patient_reported_notes: patientNotes,
+      patient_id: user.id,
+      uploaded_by: user.id,
+    });
+
+    const ef = res.extracted_fields || {};
+
+    const normalizedDate = normalizeDateInput(ef.consultation_date);
+
+    const doctorOrHospital =
+      typeof ef.doctor_or_hospital === "string"
+        ? ef.doctor_or_hospital.trim()
+        : formatEntry(ef.doctor_or_hospital);
+
+    const fallbackSummary = [
+      ef.summary || "",
+      ef.patient_reported_notes
+        ? `Patient-reported notes: ${ef.patient_reported_notes}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    setPendingRecord({
+      ...res,
+      consultation_date: normalizedDate,
+      combined_extracted_fields: ef,
+      extracted_fields: {
+        doctor_or_hospital: doctorOrHospital,
+        medicines: formatListField(ef.medicines, " | "),
+        observations: formatListField(ef.observations, ", "),
+        lab_results: formatListField(ef.lab_results, ", "),
+        patient_reported_notes: ef.patient_reported_notes || "",
+      },
+      summary: fallbackSummary,
+    });
+
+  } catch (err) {
+    setErrorMsg(err.message);
+  } finally {
+    setExtracting(false);
+  }
+};
+
 
   const handleConfirm = async () => {
-    if (!pendingRecord) return;
-    setConfirming(true);
-    setErrorMsg("");
-    try {
-      await api.confirmRecord({
-        document_id: pendingRecord.document_id,
-        patient_id: user.id,
-        consultation_date: pendingRecord.consultation_date,
-        extracted_json: pendingRecord.extracted_fields,
-        summary: pendingRecord.summary,
-      });
-      setPendingRecord(null);
-      setRawText("");
-      setFile(null);
-      setTaggedDoctorId("");
-      setStatusMsg("Record verified and saved to your medical history.");
-      await loadData();
-    } catch (err) {
-      setErrorMsg(err.message);
-    } finally {
-      setConfirming(false);
-    }
-  };
+  if (!pendingRecord) return;
+
+  setConfirming(true);
+  setErrorMsg("");
+  setStatusMsg("");
+
+  try {
+    const structuredFields = {
+      ...(pendingRecord.combined_extracted_fields || {}),
+      patient_reported_notes:
+        pendingRecord.extracted_fields?.patient_reported_notes || "",
+      patient_edits: pendingRecord.patient_edits || {},
+    };
+
+    await api.confirmConsultation({
+      consultation_id: pendingRecord.consultation_id,
+      patient_id: user.id,
+      consultation_date: pendingRecord.consultation_date || null,
+      labFiles,
+      prescriptionFiles,
+      attachments: pendingRecord.attachments || [],
+      extracted_fields: structuredFields,
+      summary: pendingRecord.summary || "",
+    });
+
+    setPendingRecord(null);
+    setLabFiles([]);
+    setPrescriptionFiles([]);
+    setPatientNotes("");
+
+    setStatusMsg("Consultation confirmed and saved to your medical history.");
+
+    await loadData();
+  } catch (err) {
+    setErrorMsg(err.message);
+  } finally {
+    setConfirming(false);
+  }
+};
 
   const handleGrantAccess = async () => {
     if (!selectedDoctorToGrant) return;
@@ -217,7 +237,14 @@ export default function PatientDashboard() {
   const updatePendingField = (key, value) => {
     setPendingRecord((prev) => ({
       ...prev,
-      extracted_fields: { ...prev.extracted_fields, [key]: value },
+      extracted_fields: {
+        ...prev.extracted_fields,
+        [key]: value,
+      },
+      patient_edits: {
+        ...(prev.patient_edits || {}),
+        [key]: value,
+      },
     }));
   };
 
@@ -281,75 +308,67 @@ export default function PatientDashboard() {
               </h2>
 
               <form onSubmit={handleExtract} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Record Type
-                  </label>
-                  <select
-                    value={recordType}
-                    onChange={(e) => setRecordType(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/30 outline-none"
-                  >
-                    {RECORD_TYPES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Attach PDF / Image (optional)
-                  </label>
-                  <input
-                    type="file"
-                    accept=".pdf,image/*"
-                    onChange={(e) => setFile(e.target.files?.[0] || null)}
-                    className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-blue-50 file:text-blue-700 file:font-semibold hover:file:bg-blue-100"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Or Paste Text / Notes
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={rawText}
-                    onChange={(e) => setRawText(e.target.value)}
-                    placeholder="e.g., Prescribed Metformin 500mg twice daily..."
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/30 outline-none"
-                  />
-                </div>
-
-                {recordType === "visit_report" && (
+                
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Tag Doctor ID (Visit Report)
+                      Lab Reports (PDF, JPG, PNG)
                     </label>
-                    <select
-                      value={taggedDoctorId}
-                      onChange={(e) => setTaggedDoctorId(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm truncate"
-                    >
-                      <option value="">Select doctor (optional)</option>
-                      {doctors.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({d.id})
-                        </option>
-                      ))}
-                    </select>
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      multiple
+                      onChange={(e) => setLabFiles(Array.from(e.target.files || []))}
+                      className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold"
+                    />
+                    {labFiles.length > 0 && (
+                      <p className="text-xs text-slate-500 mt-1">
+                        {labFiles.length} lab report(s) selected
+                      </p>
+                    )}
                   </div>
-                )}
 
-                <button
-                  type="submit"
-                  disabled={extracting}
-                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition disabled:opacity-60"
-                >
-                  {extracting ? "Extracting fields..." : "Extract & Review"}
-                </button>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Prescriptions (PDF, JPG, PNG)
+                    </label>
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      multiple
+                      onChange={(e) => setPrescriptionFiles(Array.from(e.target.files || []))}
+                      className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-blue-50 file:text-blue-700 file:font-semibold"
+                    />
+                    {prescriptionFiles.length > 0 && (
+                      <p className="text-xs text-slate-500 mt-1">
+                        {prescriptionFiles.length} prescription(s) selected
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Patient-Reported Consultation Notes
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={patientNotes}
+                      onChange={(e) => setPatientNotes(e.target.value)}
+                      placeholder="Describe what you discussed with the doctor, symptoms, advice received, or follow-up instructions..."
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/30 outline-none"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      These notes are patient-reported and are not treated as clinician-verified information.
+                    </p>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={extracting}
+                    className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition disabled:opacity-60"
+                  >
+                    {extracting ? "Extracting consultation..." : "Extract & Review"}
+                  </button>
+
               </form>
             </section>
 
@@ -414,34 +433,53 @@ export default function PatientDashboard() {
               <section className="bg-blue-50/60 border border-blue-200 rounded-2xl p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-semibold text-base text-blue-950">
-                    Review & Confirm Extracted Record
+                    	Review Consultation Preview
                   </h2>
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
-                    Pending Verification
+                    Pending Patient Review
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-                  {/* Document Preview Left */}
-                  <div className="md:col-span-2 bg-white border border-slate-200 rounded-xl p-3 flex flex-col justify-center items-center text-center min-h-[160px]">
-                    {pendingRecord.is_image && pendingRecord.storage_url ? (
-                      <img
-                        src={pendingRecord.storage_url}
-                        alt="Uploaded document preview"
-                        className="max-h-56 rounded-lg object-contain"
-                      />
-                    ) : (
-                      <div className="space-y-1.5 text-slate-500">
-                        <FileText className="w-8 h-8 mx-auto text-blue-500" />
-                        <p className="text-xs font-medium text-slate-700">
-                          {pendingRecord.file_name || "Text Input Source"}
-                        </p>
-                        <p className="text-[11px] capitalize">
-                          {pendingRecord.record_type.replace("_", " ")}
-                        </p>
+                  {/* Consultation Attachments */}
+                  <div className="md:col-span-2 bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <FileText className="w-5 h-5 text-blue-600" />
+                      <p className="text-sm font-semibold text-slate-800">
+                        Consultation Attachments
+                      </p>
+                    </div>
+
+                    {pendingRecord.attachments?.length > 0 ? (
+                      <div className="space-y-2">
+                        {pendingRecord.attachments.map((attachment) => (
+                          <div
+                            key={attachment.document_id}
+                            className="flex items-start gap-2 p-2 bg-slate-50 rounded-lg"
+                          >
+                            <FileText className="w-4 h-4 mt-0.5 text-slate-500 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-slate-800 break-all">
+                                {attachment.filename}
+                              </p>
+                              <p className="text-[11px] text-slate-500 capitalize">
+                                {attachment.record_type.replace("_", " ")}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
                       </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">
+                        No document attachments. This consultation contains notes only.
+                      </p>
                     )}
+
+                    <p className="text-[11px] text-slate-500">
+                      All attachments belong to this single consultation.
+                    </p>
                   </div>
+
 
                   {/* Editable Fields Right */}
                   <div className="md:col-span-3 space-y-3">
@@ -504,12 +542,30 @@ export default function PatientDashboard() {
                         className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-sm"
                       />
                     </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Patient-Reported Consultation Notes
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={pendingRecord.extracted_fields.patient_reported_notes || ""}
+                        onChange={(e) =>
+                          updatePendingField("patient_reported_notes", e.target.value)
+                        }
+                        className="w-full px-3 py-1.5 bg-white border border-amber-200 rounded-lg text-sm"
+                      />
+                      <p className="text-[11px] text-amber-700 mt-1">
+                        Patient-provided information; not independently verified by a clinician.
+                      </p>
+                    </div>
+
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Summary (saved to timeline & retained in Hindsight memory)
+                    Consultation Summary (Preview)
                   </label>
                   <textarea
                     rows={2}
@@ -526,14 +582,16 @@ export default function PatientDashboard() {
                   >
                     Discard
                   </button>
+                 
                   <button
-                    onClick={handleConfirm}
-                    disabled={confirming}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 shadow-sm disabled:opacity-60"
+                    disabled
+                    title="Permanent consultation saving is not implemented yet"
+                    className="px-4 py-2 bg-slate-400 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 cursor-not-allowed"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    {confirming ? "Saving..." : "Confirm & Verify"}
+                    Confirm & Save (Coming Soon)
                   </button>
+
                 </div>
               </section>
             )}

@@ -1,6 +1,8 @@
 from datetime import date, datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
+import json
+import os
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from db import get_supabase, upload_medical_file
@@ -17,7 +19,60 @@ class ConfirmRecordRequest(BaseModel):
     consultation_date: date | None = None
     extracted_json: dict[str, Any] = {}
     summary: str | None = None
+def _parse_consultation_attachments(raw_attachments: str) -> list[dict[str, Any]]:
+    try:
+        attachments = json.loads(raw_attachments)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid consultation attachment metadata.",
+        ) from exc
 
+    if not isinstance(attachments, list):
+        raise HTTPException(
+            status_code=400,
+            detail="Attachment metadata must be a list.",
+        )
+
+    if len(attachments) > 10:
+        raise HTTPException(
+            status_code=400,
+            detail="A consultation can contain at most 10 attachments.",
+        )
+
+    seen_ids = set()
+
+    for item in attachments:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail="Invalid attachment entry.")
+
+        document_id = item.get("document_id")
+        filename = item.get("filename")
+        record_type = item.get("record_type")
+
+        if not all(isinstance(value, str) and value.strip() for value in (
+            document_id, filename, record_type
+        )):
+            raise HTTPException(
+                status_code=400,
+                detail="Each attachment needs a document ID, filename and record type.",
+            )
+
+        if document_id in seen_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="Duplicate attachment IDs are not allowed.",
+            )
+
+        if record_type not in ("lab_report", "prescription"):
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported consultation attachment type.",
+            )
+
+        seen_ids.add(document_id)
+
+    return attachments
 
 def _call_extractor(raw_text: str | None, pdf_bytes: bytes | None, record_type: str) -> dict[str, Any]:
     try:
@@ -38,6 +93,84 @@ def _call_extractor(raw_text: str | None, pdf_bytes: bytes | None, record_type: 
         "summary": (raw_text[:240] + "...") if raw_text and len(raw_text) > 240 else (raw_text or "Pending AI extraction"),
         "extraction_status": "fallback_draft_pending_ai_agent",
     }
+
+def _call_attachment_extractor(
+    file_bytes: bytes,
+    filename: str,
+    content_type: str | None,
+    record_type: str,
+) -> dict[str, Any]:
+    """
+    Extract structured medical information from one PDF or image.
+    """
+
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    filename_lower = (filename or "").lower()
+
+    is_pdf = filename_lower.endswith(".pdf")
+    is_jpeg = filename_lower.endswith((".jpg", ".jpeg"))
+    is_png = filename_lower.endswith(".png")
+
+    if not (is_pdf or is_jpeg or is_png):
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF, JPG, JPEG and PNG files are supported.",
+        )
+
+    allowed_types = {
+        ".pdf": ["application/pdf", "application/x-pdf"],
+        ".jpg": ["image/jpeg"],
+        ".jpeg": ["image/jpeg"],
+        ".png": ["image/png"],
+    }
+
+    extension = (
+        ".jpeg" if filename_lower.endswith(".jpeg")
+        else ".jpg" if filename_lower.endswith(".jpg")
+        else ".png" if filename_lower.endswith(".png")
+        else ".pdf"
+    )
+
+    actual_content_type = (content_type or "").lower()
+
+    if (
+        actual_content_type
+        and actual_content_type != "application/octet-stream"
+        and actual_content_type not in allowed_types[extension]
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="File extension and content type do not match.",
+        )
+
+    try:
+        from ai_agent.extraction import (
+            extract_medical_document,
+            extract_medical_image,
+        )
+
+        if is_pdf:
+            return extract_medical_document(
+                pdf_bytes=file_bytes,
+                record_type=record_type,
+            )
+
+        return extract_medical_image(
+            image_bytes=file_bytes,
+            record_type=record_type,
+        )
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Medical extraction module is unavailable.",
+        ) from exc
+
 
 
 def _call_hindsight_retain(
@@ -62,6 +195,105 @@ def _call_hindsight_retain(
         return bool(res)
     except ImportError:
         return False
+
+
+@router.post("/consultations/extract-preview")
+async def extract_consultation_preview(
+    patient_id: str = Form(...),
+    uploaded_by: str = Form(...),
+    lab_files: list[UploadFile] | None = File(default=None),
+    prescription_files: list[UploadFile] | None = File(default=None),
+    patient_reported_notes: str = Form(default=""),
+):
+    """
+    Preview one consultation containing multiple lab reports,
+    prescriptions and patient-reported notes.
+
+    This endpoint does not upload files or save database records.
+    """
+
+    get_profile(patient_id)
+    get_profile(uploaded_by)
+
+    lab_files = lab_files or []
+    prescription_files = prescription_files or []
+
+    if not lab_files and not prescription_files and not patient_reported_notes.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Provide at least one attachment or consultation note.",
+        )
+
+    extracted_documents = []
+    attachment_results = []
+
+    attachments = (
+        [(file, "lab_report") for file in lab_files]
+        + [(file, "prescription") for file in prescription_files]
+    )
+
+    if len(attachments) > 10:
+        raise HTTPException(
+            status_code=400,
+            detail="A consultation can contain at most 10 attachments.",
+        )
+
+    for uploaded_file, record_type in attachments:
+        file_bytes = await uploaded_file.read()
+
+        if len(file_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{uploaded_file.filename} exceeds the 10 MB limit.",
+            )
+
+        document_id = str(uuid4())
+
+        extracted_fields = _call_attachment_extractor(
+            file_bytes=file_bytes,
+            filename=uploaded_file.filename or "",
+            content_type=uploaded_file.content_type,
+            record_type=record_type,
+        )
+
+        extracted_document = {
+            "document_id": document_id,
+            "record_type": record_type,
+            "extracted_fields": extracted_fields,
+        }
+
+        extracted_documents.append(extracted_document)
+
+        attachment_results.append({
+            "document_id": document_id,
+            "filename": uploaded_file.filename,
+            "record_type": record_type,
+            "extracted_fields": extracted_fields,
+        })
+
+    try:
+        from ai_agent.extraction import combine_consultation_extractions
+
+        combined = combine_consultation_extractions(
+            extracted_documents=extracted_documents,
+            patient_reported_notes=patient_reported_notes,
+        )
+
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Consultation aggregation module is unavailable.",
+        ) from exc
+
+    return {
+        "consultation_id": str(uuid4()),
+        "patient_id": patient_id,
+        "attachments": attachment_results,
+        "extracted_fields": combined,
+        "verification_status": "pending_review",
+        "persistence_status": "preview_only",
+    }
+
 
 
 @router.post("/records/extract")
