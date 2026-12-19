@@ -73,10 +73,10 @@ export default function PatientDashboard() {
   const [authorizedDoctors, setAuthorizedDoctors] = useState([]);
   const [selectedDoctorToGrant, setSelectedDoctorToGrant] = useState("");
 
-const [labFiles, setLabFiles] = useState([]);
-const [prescriptionFiles, setPrescriptionFiles] = useState([]);
-const [patientNotes, setPatientNotes] = useState("");
-const [extracting, setExtracting] = useState(false);
+  const [labFiles, setLabFiles] = useState([]);
+  const [prescriptionFiles, setPrescriptionFiles] = useState([]);
+  const [patientNotes, setPatientNotes] = useState("");
+  const [extracting, setExtracting] = useState(false);
 
   const [pendingRecord, setPendingRecord] = useState(null);
   const [confirming, setConfirming] = useState(false);
@@ -103,112 +103,113 @@ const [extracting, setExtracting] = useState(false);
     loadData();
   }, [user.id]);
 
-  
-const handleExtract = async (e) => {
-  e.preventDefault();
+  const handleExtract = async (e) => {
+    e.preventDefault();
 
-  if (
-    labFiles.length === 0 &&
-    prescriptionFiles.length === 0 &&
-    !patientNotes.trim()
-  ) {
-    setErrorMsg("Please attach at least one document or enter consultation notes.");
-    return;
-  }
+    if (
+      labFiles.length === 0 &&
+      prescriptionFiles.length === 0 &&
+      !patientNotes.trim()
+    ) {
+      setErrorMsg("Please attach at least one document or enter consultation notes.");
+      return;
+    }
 
-  setErrorMsg("");
-  setStatusMsg("");
-  setExtracting(true);
+    setErrorMsg("");
+    setStatusMsg("");
+    setExtracting(true);
 
-  try {
-    const res = await api.extractConsultationPreview({
-      labFiles,
-      prescriptionFiles,
-      patient_reported_notes: patientNotes,
-      patient_id: user.id,
-      uploaded_by: user.id,
-    });
+    try {
+      const res = await api.extractConsultationPreview({
+        labFiles,
+        prescriptionFiles,
+        patient_reported_notes: patientNotes,
+        patient_id: user.id,
+        uploaded_by: user.id,
+      });
 
-    const ef = res.extracted_fields || {};
+      const ef = res.extracted_fields || {};
 
-    const normalizedDate = normalizeDateInput(ef.consultation_date);
+      const normalizedDate = normalizeDateInput(ef.consultation_date);
 
-    const doctorOrHospital =
-      typeof ef.doctor_or_hospital === "string"
-        ? ef.doctor_or_hospital.trim()
-        : formatEntry(ef.doctor_or_hospital);
+      const doctorOrHospital =
+        typeof ef.doctor_or_hospital === "string"
+          ? ef.doctor_or_hospital.trim()
+          : formatEntry(ef.doctor_or_hospital);
 
-    const fallbackSummary = [
-      ef.summary || "",
-      ef.patient_reported_notes
-        ? `Patient-reported notes: ${ef.patient_reported_notes}`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
+      const fallbackSummary = [
+        ef.summary || "",
+        ef.patient_reported_notes
+          ? `Patient-reported notes: ${ef.patient_reported_notes}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
 
-    setPendingRecord({
-      ...res,
-      consultation_date: normalizedDate,
-      combined_extracted_fields: ef,
-      extracted_fields: {
-        doctor_or_hospital: doctorOrHospital,
-        medicines: formatListField(ef.medicines, " | "),
-        observations: formatListField(ef.observations, ", "),
-        lab_results: formatListField(ef.lab_results, ", "),
-        patient_reported_notes: ef.patient_reported_notes || "",
-      },
-      summary: fallbackSummary,
-    });
-
-  } catch (err) {
-    setErrorMsg(err.message);
-  } finally {
-    setExtracting(false);
-  }
-};
-
+      setPendingRecord({
+        ...res,
+        consultation_date: normalizedDate,
+        combined_extracted_fields: ef,
+        extracted_fields: {
+          doctor_or_hospital: doctorOrHospital,
+          medicines: formatListField(ef.medicines, " | "),
+          observations: formatListField(ef.observations, ", "),
+          lab_results: formatListField(ef.lab_results, ", "),
+          patient_reported_notes: ef.patient_reported_notes || "",
+        },
+        summary: fallbackSummary,
+      });
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setExtracting(false);
+    }
+  };
 
   const handleConfirm = async () => {
-  if (!pendingRecord) return;
+    if (!pendingRecord) return;
 
-  setConfirming(true);
-  setErrorMsg("");
-  setStatusMsg("");
+    setConfirming(true);
+    setErrorMsg("");
+    setStatusMsg("");
 
-  try {
-    const structuredFields = {
-      ...(pendingRecord.combined_extracted_fields || {}),
-      patient_reported_notes:
-        pendingRecord.extracted_fields?.patient_reported_notes || "",
-      patient_edits: pendingRecord.patient_edits || {},
-    };
+    try {
+      const structuredFields = {
+        ...(pendingRecord.combined_extracted_fields || {}),
+        doctor_or_hospital:
+          pendingRecord.extracted_fields?.doctor_or_hospital ??
+          pendingRecord.combined_extracted_fields?.doctor_or_hospital ??
+          "",
+        patient_reported_notes:
+          pendingRecord.extracted_fields?.patient_reported_notes || "",
+        patient_edits: pendingRecord.patient_edits || {},
+      };
 
-    await api.confirmConsultation({
-      consultation_id: pendingRecord.consultation_id,
-      patient_id: user.id,
-      consultation_date: pendingRecord.consultation_date || null,
-      labFiles,
-      prescriptionFiles,
-      attachments: pendingRecord.attachments || [],
-      extracted_fields: structuredFields,
-      summary: pendingRecord.summary || "",
-    });
+      await api.confirmConsultation({
+        consultation_id: pendingRecord.consultation_id,
+        patient_id: user.id,
+        consultation_date: pendingRecord.consultation_date || null,
+        labFiles,
+        prescriptionFiles,
+        attachments: pendingRecord.attachments || [],
+        extracted_fields: structuredFields,
+        summary: pendingRecord.summary || "",
+      });
 
-    setPendingRecord(null);
-    setLabFiles([]);
-    setPrescriptionFiles([]);
-    setPatientNotes("");
+      setPendingRecord(null);
+      setLabFiles([]);
+      setPrescriptionFiles([]);
+      setPatientNotes("");
 
-    setStatusMsg("Consultation confirmed and saved to your medical history.");
+      setStatusMsg("Consultation confirmed and saved to your medical history.");
 
-    await loadData();
-  } catch (err) {
-    setErrorMsg(err.message);
-  } finally {
-    setConfirming(false);
-  }
-};
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setConfirming(false);
+    }
+  };
 
   const handleGrantAccess = async () => {
     if (!selectedDoctorToGrant) return;
@@ -308,67 +309,65 @@ const handleExtract = async (e) => {
               </h2>
 
               <form onSubmit={handleExtract} className="space-y-3.5">
-                
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Lab Reports (PDF, JPG, PNG)
-                    </label>
-                    <input
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png"
-                      multiple
-                      onChange={(e) => setLabFiles(Array.from(e.target.files || []))}
-                      className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold"
-                    />
-                    {labFiles.length > 0 && (
-                      <p className="text-xs text-slate-500 mt-1">
-                        {labFiles.length} lab report(s) selected
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Prescriptions (PDF, JPG, PNG)
-                    </label>
-                    <input
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png"
-                      multiple
-                      onChange={(e) => setPrescriptionFiles(Array.from(e.target.files || []))}
-                      className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-blue-50 file:text-blue-700 file:font-semibold"
-                    />
-                    {prescriptionFiles.length > 0 && (
-                      <p className="text-xs text-slate-500 mt-1">
-                        {prescriptionFiles.length} prescription(s) selected
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Patient-Reported Consultation Notes
-                    </label>
-                    <textarea
-                      rows={4}
-                      value={patientNotes}
-                      onChange={(e) => setPatientNotes(e.target.value)}
-                      placeholder="Describe what you discussed with the doctor, symptoms, advice received, or follow-up instructions..."
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/30 outline-none"
-                    />
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      These notes are patient-reported and are not treated as clinician-verified information.
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Lab Reports (PDF, JPG, PNG)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    multiple
+                    onChange={(e) => setLabFiles(Array.from(e.target.files || []))}
+                    className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold"
+                  />
+                  {labFiles.length > 0 && (
+                    <p className="text-xs text-slate-500 mt-1">
+                      {labFiles.length} lab report(s) selected
                     </p>
-                  </div>
+                  )}
+                </div>
 
-                  <button
-                    type="submit"
-                    disabled={extracting}
-                    className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition disabled:opacity-60"
-                  >
-                    {extracting ? "Extracting consultation..." : "Extract & Review"}
-                  </button>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Prescriptions (PDF, JPG, PNG)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    multiple
+                    onChange={(e) => setPrescriptionFiles(Array.from(e.target.files || []))}
+                    className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:bg-blue-50 file:text-blue-700 file:font-semibold"
+                  />
+                  {prescriptionFiles.length > 0 && (
+                    <p className="text-xs text-slate-500 mt-1">
+                      {prescriptionFiles.length} prescription(s) selected
+                    </p>
+                  )}
+                </div>
 
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Patient-Reported Consultation Notes
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={patientNotes}
+                    onChange={(e) => setPatientNotes(e.target.value)}
+                    placeholder="Describe what you discussed with the doctor, symptoms, advice received, or follow-up instructions..."
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500/30 outline-none"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    These notes are patient-reported and are not treated as clinician-verified information.
+                  </p>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={extracting}
+                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-sm transition disabled:opacity-60"
+                >
+                  {extracting ? "Extracting consultation..." : "Extract & Review"}
+                </button>
               </form>
             </section>
 
@@ -392,6 +391,7 @@ const handleExtract = async (e) => {
                   ))}
                 </select>
                 <button
+                  type="button"
                   onClick={handleGrantAccess}
                   className="shrink-0 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold flex items-center gap-1"
                 >
@@ -415,6 +415,7 @@ const handleExtract = async (e) => {
                         </p>
                       </div>
                       <button
+                        type="button"
                         onClick={() => handleRevokeAccess(doc.id)}
                         className="shrink-0 text-xs text-red-600 hover:bg-red-50 px-2.5 py-1 rounded-full font-semibold flex items-center gap-1 transition"
                       >
@@ -433,7 +434,7 @@ const handleExtract = async (e) => {
               <section className="bg-blue-50/60 border border-blue-200 rounded-2xl p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-semibold text-base text-blue-950">
-                    	Review Consultation Preview
+                    Review Consultation Preview
                   </h2>
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
                     Pending Patient Review
@@ -452,9 +453,9 @@ const handleExtract = async (e) => {
 
                     {pendingRecord.attachments?.length > 0 ? (
                       <div className="space-y-2">
-                        {pendingRecord.attachments.map((attachment) => (
+                        {pendingRecord.attachments.map((attachment, index) => (
                           <div
-                            key={attachment.document_id}
+                            key={attachment.document_id || `${attachment.filename}-${index}`}
                             className="flex items-start gap-2 p-2 bg-slate-50 rounded-lg"
                           >
                             <FileText className="w-4 h-4 mt-0.5 text-slate-500 shrink-0" />
@@ -463,7 +464,7 @@ const handleExtract = async (e) => {
                                 {attachment.filename}
                               </p>
                               <p className="text-[11px] text-slate-500 capitalize">
-                                {attachment.record_type.replace("_", " ")}
+                                {(attachment.record_type || "attachment").replace("_", " ")}
                               </p>
                             </div>
                           </div>
@@ -479,7 +480,6 @@ const handleExtract = async (e) => {
                       All attachments belong to this single consultation.
                     </p>
                   </div>
-
 
                   {/* Editable Fields Right */}
                   <div className="md:col-span-3 space-y-3">
@@ -559,7 +559,6 @@ const handleExtract = async (e) => {
                         Patient-provided information; not independently verified by a clinician.
                       </p>
                     </div>
-
                   </div>
                 </div>
 
@@ -577,21 +576,23 @@ const handleExtract = async (e) => {
 
                 <div className="flex items-center justify-end gap-2.5">
                   <button
+                    type="button"
                     onClick={() => setPendingRecord(null)}
-                    className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-white rounded-xl transition"
+                    disabled={confirming}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-white rounded-xl transition disabled:opacity-50"
                   >
                     Discard
                   </button>
-                 
+
                   <button
-                    disabled
-                    title="Permanent consultation saving is not implemented yet"
-                    className="px-4 py-2 bg-slate-400 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 cursor-not-allowed"
+                    type="button"
+                    onClick={handleConfirm}
+                    disabled={confirming || !pendingRecord.consultation_id}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    Confirm & Save (Coming Soon)
+                    {confirming ? "Saving..." : "Confirm & Save"}
                   </button>
-
                 </div>
               </section>
             )}
@@ -606,61 +607,85 @@ const handleExtract = async (e) => {
                 <p className="text-sm text-slate-500">No verified records yet.</p>
               ) : (
                 <div className="space-y-3">
-                  {timeline.map((item) => (
-                    <div
-                      key={item.document_id}
-                      className="p-4 border border-slate-200/90 rounded-2xl hover:border-blue-300/80 transition space-y-2.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center">
-                            <RecordIcon type={item.record_type} />
+                  {timeline.map((item, idx) => {
+                    const doctorLabel =
+                      typeof item.extracted_fields?.doctor_or_hospital === "string"
+                        ? item.extracted_fields.doctor_or_hospital.trim()
+                        : formatEntry(item.extracted_fields?.doctor_or_hospital);
+                    const medicinesLabel = formatListField(
+                      item.extracted_fields?.medicines,
+                      ", "
+                    );
+                    const labResultsLabel = formatListField(
+                      item.extracted_fields?.lab_results,
+                      ", "
+                    );
+                    const summaryText =
+                      typeof item.summary === "string"
+                        ? item.summary
+                        : formatEntry(item.summary);
+
+                    return (
+                      <div
+                        key={
+                          item.document_id ||
+                          item.consultation_id ||
+                          item.id ||
+                          `${item.record_type || "record"}-${idx}`
+                        }
+                        className="p-4 border border-slate-200/90 rounded-2xl hover:border-blue-300/80 transition space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center">
+                              <RecordIcon type={item.record_type} />
+                            </div>
+                            <div>
+                              <p className="font-semibold text-sm capitalize text-slate-900">
+                                {(item.record_type || "record").replace("_", " ")}
+                              </p>
+                              <p className="font-mono text-xs text-slate-500">
+                                {item.consultation_date}
+                              </p>
+                            </div>
                           </div>
-                          <div>
-                            <p className="font-semibold text-sm capitalize text-slate-900">
-                              {(item.record_type || "record").replace("_", " ")}
-                            </p>
-                            <p className="font-mono text-xs text-slate-500">
-                              {item.consultation_date}
-                            </p>
-                          </div>
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 capitalize">
+                            {item.verification_status}
+                          </span>
                         </div>
-                        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 capitalize">
-                          {item.verification_status}
-                        </span>
-                      </div>
 
-                      <p className="text-sm text-slate-700 leading-relaxed">{item.summary}</p>
+                        <p className="text-sm text-slate-700 leading-relaxed">{summaryText}</p>
 
-                      <div className="flex flex-wrap gap-2 pt-1 text-xs">
-                        {item.extracted_fields?.doctor_or_hospital && (
-                          <span className="bg-slate-100 text-slate-600 px-2.5 py-1 rounded-lg">
-                            {item.extracted_fields.doctor_or_hospital}
-                          </span>
-                        )}
-                        {item.extracted_fields?.medicines && (
-                          <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg font-medium">
-                            Rx: {item.extracted_fields.medicines}
-                          </span>
-                        )}
-                        {item.extracted_fields?.lab_results && (
-                          <span className="bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg font-mono">
-                            {item.extracted_fields.lab_results}
-                          </span>
-                        )}
-                        {item.storage_url && (
-                          <a
-                            href={item.storage_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-blue-600 hover:underline inline-flex items-center gap-1 px-2 py-1 font-medium"
-                          >
-                            Original Doc <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
+                        <div className="flex flex-wrap gap-2 pt-1 text-xs">
+                          {doctorLabel && (
+                            <span className="bg-slate-100 text-slate-600 px-2.5 py-1 rounded-lg">
+                              {doctorLabel}
+                            </span>
+                          )}
+                          {medicinesLabel && (
+                            <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg font-medium">
+                              Rx: {medicinesLabel}
+                            </span>
+                          )}
+                          {labResultsLabel && (
+                            <span className="bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg font-mono">
+                              {labResultsLabel}
+                            </span>
+                          )}
+                          {item.storage_url && (
+                            <a
+                              href={item.storage_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-600 hover:underline inline-flex items-center gap-1 px-2 py-1 font-medium"
+                            >
+                              Original Doc <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

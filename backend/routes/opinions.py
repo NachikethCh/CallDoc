@@ -6,6 +6,8 @@ from permissions import require_active_doctor_access, require_role, write_audit_
 
 router = APIRouter()
 
+ALLOWED_RECORD_STATUSES = ("clinician_verified", "verified", "patient_confirmed")
+
 
 class OpinionRequest(BaseModel):
     patient_id: str
@@ -33,22 +35,26 @@ def request_senior_opinion(payload: OpinionRequest):
     if snapshot is None:
         recs_res = (
             supabase.table("medical_records")
-            .select("id, consultation_date, record_type, extracted_json, summary")
+            .select(
+                "id, patient_id, consultation_id, consultation_date, record_type, "
+                "extracted_json, summary, verification_status, verified_at"
+            )
             .eq("patient_id", payload.patient_id)
-            .eq("verification_status", "verified")
+            .in_("verification_status", list(ALLOWED_RECORD_STATUSES))
             .order("consultation_date", desc=False)
             .execute()
         )
+        records = recs_res.data or []
         try:
             from ai_agent.agent import build_senior_opinion_context  # type: ignore
 
             snapshot = build_senior_opinion_context(
                 patient_id=payload.patient_id,
-                verified_postgres_records=recs_res.data,
+                verified_postgres_records=records,
                 question=payload.question,
             )
         except ImportError:
-            snapshot = {"verified_records": recs_res.data}
+            snapshot = {"records": records}
 
     ins_res = (
         supabase.table("senior_opinions")
